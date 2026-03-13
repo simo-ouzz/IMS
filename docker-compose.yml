@@ -1,0 +1,81 @@
+version: '3.8'
+
+networks:
+  inventaire-net:
+    driver: bridge
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: inventaire-db
+    networks:
+      - inventaire-net
+    environment:
+      POSTGRES_DB: InventaireModuleWMS
+      POSTGRES_USER: prod_user
+      POSTGRES_PASSWORD: change-this-to-strong-password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "6022:5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prod_user -d InventaireModuleWMS"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build: .
+    container_name: inventaire-web
+    networks:
+      - inventaire-net
+    command: >
+      sh -c "
+        python manage.py migrate --noinput &&
+        python manage.py collectstatic --noinput &&
+        gunicorn project.wsgi:application -b 0.0.0.0:8000
+      "
+    volumes:
+      - static_volume:/app/staticfiles
+      - media_volume:/app/media
+      - logs_volume:/app/logs
+      - static_dir:/app/static
+    ports:
+      - "3499:8000"
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build: ../inventaireModuleWMSFront
+    container_name: frontend-app
+    networks:
+      - inventaire-net
+    ports:
+      - "89:80"
+    restart: unless-stopped
+
+  nginx:
+    networks:
+      - inventaire-net
+    container_name: inventaire-nginx
+    build: ./nginx
+    volumes:
+      - static_volume:/app/staticfiles
+      - media_volume:/app/media
+    ports:
+      - "87:80"
+    depends_on:
+      - web
+      - frontend
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  static_volume:
+  media_volume:
+  logs_volume:
+  static_dir:
